@@ -1,0 +1,595 @@
+' ============================================================
+'  GAME BASIC4GL : "Fighting Games"
+'  Isi: Objek 2D, Objek 3D, Texture, Animasi, Interaktif, Audio
+'  Kontrol:
+'    W / S        = maju / mundur
+'    A / D        = putar kiri / kanan
+'    E            = bicara dengan NPC (jarak dekat)
+'    SPASI        = pukul NPC
+'    R            = ulang game
+'    ESC          = keluar
+' ============================================================
+
+dim PI#: PI# = 3.14159
+
+' ---------- handle texture & suara ----------
+dim texGround, texNpc, texCrate
+dim sndHit, sndTalk, sndBump
+
+' ---------- pemain ----------
+dim px#, pz#, pang#, mv#, oldx#, oldz#
+dim punchT                      ' timer animasi pukulan (frame)
+dim bump                        ' cooldown tabrakan
+
+' ---------- NPC ----------
+dim nx#, nz#, nvx#, nvz#        ' posisi & dorongan (knockback)
+dim nwx#, nwz#, wanderT         ' gerak acak NPC
+dim nhp, nflash                 ' nyawa & efek kena pukul
+
+' ---------- dialog / pesan ----------
+dim talking, dlgIdx
+dim dlgA$(3), dlgB$(3)
+dim msg$, msgT
+
+' ---------- umum ----------
+dim frame, t#
+dim eNow, spNow, rNow, prevE, prevSp
+dim running
+dim i, k#
+dim ik$, kW, kA, kS, kD, kE, kSp, kR
+
+' ---------- parameter untuk subrutin ----------
+dim cx#, cy#, cz#, sx#, sy#, sz#         ' DrawCube
+dim cr#, cg#, cb#, ctex                  ' warna & texture kubus
+dim rx#, ry#, rw#, rh#                   ' Rect2D
+dim dx#, dz#, d#, fx#, fz#, dot#, ang#, mx#, my#
+
+dlgA$(0) = "Halo, petualang! Selamat datang"
+dlgB$(0) = "di desa Basic4GL."
+dlgA$(1) = "Hati-hati, jangan tabrak orang"
+dlgB$(1) = "sembarangan ya!"
+dlgA$(2) = "Kalau berani, pukul saja aku..."
+dlgB$(2) = "tapi nanti aku marah, lho!"
+dlgA$(3) = "Sampai jumpa! Semoga harimu"
+dlgB$(3) = "menyenangkan."
+
+' ---------- load texture & audio ----------
+texGround = LoadTexture("grass.bmp")
+texNpc    = LoadTexture("npc.bmp")
+texCrate  = LoadTexture("crate.bmp")
+sndHit    = LoadSound("hit.wav")
+sndTalk   = LoadSound("talk.wav")
+sndBump   = LoadSound("bump.wav")
+
+TextMode(TEXT_OVERLAID)   ' teks digambar di atas OpenGL, Cls hanya menghapus teks
+glEnable(GL_DEPTH_TEST)
+glClearColor(0.5, 0.8, 1.0, 1.0)
+
+PlaySound(sndTalk)   ' tes suara saat game mulai
+gosub ResetGame
+
+' ================== LOOP UTAMA ==================
+running = true
+while running
+    frame = frame + 1
+    t# = frame * 0.03
+
+    gosub InputGame
+    gosub UpdateGame
+    gosub RenderGame
+
+    if Keydown(VK_ESCAPE) then
+        running = false
+    endif
+
+    SwapBuffers()
+    Sleep(15)
+wend
+end
+
+' ================== RESET ==================
+ResetGame:
+    px# = 0: pz# = -8: pang# = 0
+    nx# = 0: nz# = 2: nvx# = 0: nvz# = 0
+    nwx# = 0: nwz# = 0: wanderT = 0
+    nhp = 5: nflash = 0
+    talking = 0: dlgIdx = 0
+    msg$ = "": msgT = 0
+    punchT = 0: bump = 0
+    return
+
+' ================== INPUT ==================
+InputGame:
+    ' --- baca tombol: Keydown (ditahan) + cadangan Inkey$ (ketikan) ---
+    ik$ = Inkey$()
+    kW = 0: kA = 0: kS = 0: kD = 0
+    if Keydown(asc("W")) or Keydown(VK_UP) or (ik$ = "w") or (ik$ = "W") then
+        kW = 1
+    endif
+    if Keydown(asc("S")) or Keydown(VK_DOWN) or (ik$ = "s") or (ik$ = "S") then
+        kS = 1
+    endif
+    if Keydown(asc("A")) or Keydown(VK_LEFT) or (ik$ = "a") or (ik$ = "A") then
+        kA = 1
+    endif
+    if Keydown(asc("D")) or Keydown(VK_RIGHT) or (ik$ = "d") or (ik$ = "D") then
+        kD = 1
+    endif
+    kE = 0: kSp = 0: kR = 0
+    if Keydown(asc("E")) then
+        kE = 1
+    endif
+    if Keydown(32) then
+        kSp = 1
+    endif
+    if Keydown(asc("R")) then
+        kR = 1
+    endif
+    if (ik$ = "e") or (ik$ = "E") then
+        kE = 1
+    endif
+    if ik$ = " " then
+        kSp = 1
+    endif
+    if (ik$ = "r") or (ik$ = "R") then
+        kR = 1
+    endif
+
+    ' --- gerak pemain ---
+    if kA = 1 then
+        pang# = pang# + 0.25
+    endif
+    if kD = 1 then
+        pang# = pang# - 0.25
+    endif
+    mv# = 0
+    if kW = 1 then
+        mv# = 0.60
+    endif
+    if kS = 1 then
+        mv# = -0.30
+    endif
+    if talking <> 0 then
+        mv# = 0
+    endif
+
+    oldx# = px#: oldz# = pz#
+    px# = px# + sin(pang#) * mv#
+    pz# = pz# + cos(pang#) * mv#
+    if px# > 14 then
+        px# = 14
+    endif
+    if px# < -14 then
+        px# = -14
+    endif
+    if pz# > 14 then
+        pz# = 14
+    endif
+    if pz# < -14 then
+        pz# = -14
+    endif
+
+    ' --- tombol sekali-tekan (E, SPASI, R) ---
+    if (kE = 1) and (prevE = 0) then
+        gosub DoTalk
+    endif
+    if (kSp = 1) and (prevSp = 0) then
+        gosub DoPunch
+    endif
+    if kR = 1 then
+        gosub ResetGame
+    endif
+    prevE = kE: prevSp = kSp
+    return
+
+' ---------- BICARA ----------
+DoTalk:
+    dx# = px# - nx#: dz# = pz# - nz#
+    d# = sqrt(dx# * dx# + dz# * dz#)
+    if nhp <= 0 then
+        return
+    endif
+    if talking = 0 then
+        if d# < 3.5 then
+            talking = 1: dlgIdx = 0
+            PlaySound(sndTalk)
+        endif
+    else
+        dlgIdx = dlgIdx + 1
+        PlaySound(sndTalk)
+        if dlgIdx > 3 then
+            talking = 0
+        endif
+    endif
+    return
+
+' ---------- PUKUL ----------
+DoPunch:
+    if punchT > 0 then
+        return
+    endif
+    punchT = 15
+    dx# = nx# - px#: dz# = nz# - pz#
+    d# = sqrt(dx# * dx# + dz# * dz#)
+    if d# < 0.001 then
+        return
+    endif
+    fx# = sin(pang#): fz# = cos(pang#)
+    dot# = (dx# / d#) * fx# + (dz# / d#) * fz#
+    ' kena jika NPC dekat dan berada di depan pemain
+    if (d# < 2.4) and (dot# > 0.4) and (nhp > 0) then
+        nhp = nhp - 1
+        nflash = 15
+        nvx# = (dx# / d#) * 0.5
+        nvz# = (dz# / d#) * 0.5
+        talking = 0
+        PlaySound(sndHit)
+        if nhp > 0 then
+            msg$ = "NPC: Aduh! Sakit tau!"
+        else
+            msg$ = "NPC pingsan! Tekan R untuk ulang."
+        endif
+        msgT = 90
+    endif
+    return
+
+' ================== UPDATE ==================
+UpdateGame:
+    if punchT > 0 then
+        punchT = punchT - 1
+    endif
+    if nflash > 0 then
+        nflash = nflash - 1
+    endif
+    if bump > 0 then
+        bump = bump - 1
+    endif
+    if msgT > 0 then
+        msgT = msgT - 1
+    endif
+
+    ' --- NPC berjalan acak (kalau hidup & tidak diajak bicara) ---
+    if (nhp > 0) and (talking = 0) then
+        wanderT = wanderT - 1
+        if wanderT <= 0 then
+            wanderT = 60 + (rnd() % 90)
+            ang# = (rnd() % 628) / 100.0
+            nwx# = sin(ang#) * 0.03
+            nwz# = cos(ang#) * 0.03
+        endif
+        nx# = nx# + nwx#
+        nz# = nz# + nwz#
+    endif
+
+    ' --- dorongan (knockback) ---
+    nx# = nx# + nvx#: nz# = nz# + nvz#
+    nvx# = nvx# * 0.88: nvz# = nvz# * 0.88
+    if nx# > 13 then
+        nx# = 13
+    endif
+    if nx# < -13 then
+        nx# = -13
+    endif
+    if nz# > 13 then
+        nz# = 13
+    endif
+    if nz# < -13 then
+        nz# = -13
+    endif
+
+    ' --- tabrakan pemain <-> NPC ---
+    dx# = px# - nx#: dz# = pz# - nz#
+    d# = sqrt(dx# * dx# + dz# * dz#)
+    if d# < 1.4 then
+        if d# < 0.001 then
+            dx# = 1
+            dz# = 0
+            d# = 1
+        endif
+        px# = nx# + (dx# / d#) * 1.4
+        pz# = nz# + (dz# / d#) * 1.4
+        if (mv# > 0) and (bump = 0) then
+            bump = 40
+            nvx# = -(dx# / d#) * 0.25
+            nvz# = -(dz# / d#) * 0.25
+            msg$ = "Anda menabrak NPC!"
+            msgT = 60
+            PlaySound(sndBump)
+        endif
+    endif
+
+    ' --- dialog otomatis tutup jika pemain menjauh ---
+    if talking <> 0 then
+        if d# > 5 then
+            talking = 0
+        endif
+    endif
+    return
+
+' ================== RENDER ==================
+RenderGame:
+    Cls
+    glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+    gosub Render3D
+    gosub Render2D
+    gosub RenderText
+    return
+
+' ---------------- 3D ----------------
+Render3D:
+    glEnable(GL_DEPTH_TEST)
+    glMatrixMode(GL_PROJECTION)
+    glLoadIdentity()
+    gluPerspective(60, 640.0 / 480.0, 0.1, 100)
+    glMatrixMode(GL_MODELVIEW)
+    glLoadIdentity()
+    ' kamera mengikuti dari belakang pemain
+    gluLookAt(px# - sin(pang#) * 6, 4.5, pz# - cos(pang#) * 6, px#, 1, pz#, 0, 1, 0)
+
+    ' ----- tanah (TEXTURE) -----
+    glEnable(GL_TEXTURE_2D)
+    glBindTexture(GL_TEXTURE_2D, texGround)
+    glColor3f(1, 1, 1)
+    glBegin(GL_QUADS)
+        glTexCoord2f(0, 0):   glVertex3f(-15, 0, -15)
+        glTexCoord2f(10, 0):  glVertex3f(15, 0, -15)
+        glTexCoord2f(10, 10): glVertex3f(15, 0, 15)
+        glTexCoord2f(0, 10):  glVertex3f(-15, 0, 15)
+    glEnd()
+
+    ' ----- peti dekorasi (3D + TEXTURE) -----
+    ctex = texCrate: cr# = 1: cg# = 1: cb# = 1
+    sx# = 1.5: sy# = 1.5: sz# = 1.5
+    cx# = -8: cy# = 0.75: cz# = 6:  gosub DrawCube
+    cx# = 9:  cy# = 0.75: cz# = 8:  gosub DrawCube
+    cx# = -10: cy# = 0.75: cz# = -5: gosub DrawCube
+    cx# = 6:  cy# = 0.75: cz# = -9: gosub DrawCube
+
+    ' ----- NPC -----
+    glPushMatrix()
+    glTranslatef(nx#, 0, nz#)
+    if nhp <= 0 then
+        glTranslatef(0, 0.5, 0)
+        glRotatef(90, 1, 0, 0)               ' NPC rebah saat pingsan
+    else
+        ' ANIMASI: NPC naik-turun & bergoyang
+        glTranslatef(0, sin(t# * 4) * 0.08, 0)
+        glRotatef(sin(t# * 3) * 10, 0, 1, 0)
+        if nflash > 0 then  ' bergetar saat kena
+            glTranslatef(sin(t# * 60) * 0.1, 0, 0)
+        endif
+    endif
+    ' badan (TEXTURE)
+    ctex = texNpc
+    cr# = 1: cg# = 1: cb# = 1
+    if nflash > 0 then
+        cr# = 1: cg# = 0.3: cb# = 0.3
+    endif
+    sx# = 1: sy# = 1.4: sz# = 0.7
+    cx# = 0: cy# = 0.9: cz# = 0
+    gosub DrawCube
+    ' kepala
+    ctex = 0: cr# = 1: cg# = 0.8: cb# = 0.6
+    if nflash > 0 then
+        cr# = 1
+        cg# = 0.3
+        cb# = 0.3
+    endif
+    sx# = 0.7: sy# = 0.7: sz# = 0.7
+    cx# = 0: cy# = 2.0: cz# = 0
+    gosub DrawCube
+    ' lengan melambai (ANIMASI)
+    ctex = 0: cr# = 1: cg# = 0.8: cb# = 0.6
+    sx# = 0.25: sy# = 0.9: sz# = 0.25
+    cx# = 0.7: cy# = 1.2 + sin(t# * 6) * 0.15: cz# = 0
+    gosub DrawCube
+    cx# = -0.7: cy# = 1.0: cz# = 0
+    gosub DrawCube
+    glPopMatrix()
+
+    ' ----- PEMAIN -----
+    glPushMatrix()
+    glTranslatef(px#, 0, pz#)
+    glRotatef(pang# * 180 / PI#, 0, 1, 0)
+    if mv# <> 0 then  ' ANIMASI jalan
+        glTranslatef(0, sin(t# * 12) * 0.06, 0)
+    endif
+    ' badan
+    ctex = 0: cr# = 0.2: cg# = 0.4: cb# = 1
+    sx# = 0.9: sy# = 1.3: sz# = 0.6
+    cx# = 0: cy# = 0.85: cz# = 0
+    gosub DrawCube
+    ' kepala
+    cr# = 1: cg# = 0.8: cb# = 0.6
+    sx# = 0.6: sy# = 0.6: sz# = 0.6
+    cx# = 0: cy# = 1.85: cz# = 0
+    gosub DrawCube
+    ' tangan memukul (ANIMASI pukulan)
+    cr# = 1: cg# = 0.8: cb# = 0.6
+    sx# = 0.25: sy# = 0.25: sz# = 0.7
+    k# = 0
+    if punchT > 0 then
+        k# = sin(((15 - punchT) / 15.0) * PI#) * 1.2
+    endif
+    cx# = 0.6: cy# = 1.1: cz# = 0.4 + k#
+    gosub DrawCube
+    cx# = -0.6: cy# = 1.1: cz# = 0.2
+    gosub DrawCube
+    glPopMatrix()
+    return
+
+' ---------------- kubus 1x1x1 berwarna/bertexture ----------------
+DrawCube:
+    glPushMatrix()
+    glTranslatef(cx#, cy#, cz#)
+    glScalef(sx#, sy#, sz#)
+    if ctex <> 0 then
+        glEnable(GL_TEXTURE_2D)
+        glBindTexture(GL_TEXTURE_2D, ctex)
+    else
+        glDisable(GL_TEXTURE_2D)
+    endif
+    glBegin(GL_QUADS)
+        glColor3f(cr#, cg#, cb#)               ' depan
+        glTexCoord2f(0, 0): glVertex3f(-0.5, -0.5, 0.5)
+        glTexCoord2f(1, 0): glVertex3f(0.5, -0.5, 0.5)
+        glTexCoord2f(1, 1): glVertex3f(0.5, 0.5, 0.5)
+        glTexCoord2f(0, 1): glVertex3f(-0.5, 0.5, 0.5)
+        glColor3f(cr# * 0.6, cg# * 0.6, cb# * 0.6)   ' belakang
+        glTexCoord2f(0, 0): glVertex3f(0.5, -0.5, -0.5)
+        glTexCoord2f(1, 0): glVertex3f(-0.5, -0.5, -0.5)
+        glTexCoord2f(1, 1): glVertex3f(-0.5, 0.5, -0.5)
+        glTexCoord2f(0, 1): glVertex3f(0.5, 0.5, -0.5)
+        glColor3f(cr# * 0.8, cg# * 0.8, cb# * 0.8)   ' kiri
+        glTexCoord2f(0, 0): glVertex3f(-0.5, -0.5, -0.5)
+        glTexCoord2f(1, 0): glVertex3f(-0.5, -0.5, 0.5)
+        glTexCoord2f(1, 1): glVertex3f(-0.5, 0.5, 0.5)
+        glTexCoord2f(0, 1): glVertex3f(-0.5, 0.5, -0.5)
+        glColor3f(cr# * 0.7, cg# * 0.7, cb# * 0.7)   ' kanan
+        glTexCoord2f(0, 0): glVertex3f(0.5, -0.5, 0.5)
+        glTexCoord2f(1, 0): glVertex3f(0.5, -0.5, -0.5)
+        glTexCoord2f(1, 1): glVertex3f(0.5, 0.5, -0.5)
+        glTexCoord2f(0, 1): glVertex3f(0.5, 0.5, 0.5)
+        glColor3f(cr#, cg#, cb#)                     ' atas
+        glTexCoord2f(0, 0): glVertex3f(-0.5, 0.5, 0.5)
+        glTexCoord2f(1, 0): glVertex3f(0.5, 0.5, 0.5)
+        glTexCoord2f(1, 1): glVertex3f(0.5, 0.5, -0.5)
+        glTexCoord2f(0, 1): glVertex3f(-0.5, 0.5, -0.5)
+        glColor3f(cr# * 0.5, cg# * 0.5, cb# * 0.5)   ' bawah
+        glTexCoord2f(0, 0): glVertex3f(-0.5, -0.5, -0.5)
+        glTexCoord2f(1, 0): glVertex3f(0.5, -0.5, -0.5)
+        glTexCoord2f(1, 1): glVertex3f(0.5, -0.5, 0.5)
+        glTexCoord2f(0, 1): glVertex3f(-0.5, -0.5, 0.5)
+    glEnd()
+    glPopMatrix()
+    return
+
+' ---------------- 2D (HUD) ----------------
+Render2D:
+    glDisable(GL_DEPTH_TEST)
+    glDisable(GL_TEXTURE_2D)
+    glMatrixMode(GL_PROJECTION)
+    glLoadIdentity()
+    glOrtho(0, 640, 480, 0, -1, 1)
+    glMatrixMode(GL_MODELVIEW)
+    glLoadIdentity()
+
+    ' --- panel gelap di belakang teks petunjuk ---
+    glColor3f(0, 0, 0)
+    rx# = 0: ry# = 0: rw# = 640: rh# = 38: gosub Rect2D
+
+    ' --- bar nyawa NPC ---
+    glColor3f(0.1, 0.1, 0.1)
+    rx# = 18: ry# = 38: rw# = 204: rh# = 20: gosub Rect2D
+    glColor3f(0.9, 0.1, 0.1)
+    rx# = 20: ry# = 40: rw# = 40 * nhp: rh# = 16: gosub Rect2D
+
+    ' --- minimap ---
+    glColor3f(0, 0, 0)
+    rx# = 538: ry# = 18: rw# = 94: rh# = 94: gosub Rect2D
+    glColor3f(0.3, 0.7, 0.3)
+    rx# = 540: ry# = 20: rw# = 90: rh# = 90: gosub Rect2D
+
+    ' NPC = lingkaran (2D)   (sumbu x dibalik agar sama dengan tampilan kamera)
+    glColor3f(0.4, 0.4, 0.4)
+    if nhp > 0 then
+        glColor3f(1, 0.2, 0.2)
+    endif
+    glBegin(GL_TRIANGLE_FAN)
+        glVertex2f(585 - nx# * 3, 65 + nz# * 3)
+        for i = 0 to 12
+            glVertex2f(585 - nx# * 3 + cos(i * PI# / 6) * 4, 65 + nz# * 3 + sin(i * PI# / 6) * 4)
+        next
+    glEnd()
+
+    ' pemain = segitiga menghadap arah jalan (2D)
+    fx# = sin(pang#): fz# = cos(pang#)
+    mx# = 585 - px# * 3: my# = 65 + pz# * 3
+    glColor3f(0.1, 0.2, 1)
+    glBegin(GL_TRIANGLES)
+        glVertex2f(mx# - fx# * 7, my# + fz# * 7)
+        glVertex2f(mx# + fx# * 4 + fz# * 4, my# - fz# * 4 + fx# * 4)
+        glVertex2f(mx# + fx# * 4 - fz# * 4, my# - fz# * 4 - fx# * 4)
+    glEnd()
+
+    ' --- lampu indikator tombol (hijau = tombol terbaca) ---
+    rx# = 20: ry# = 440: rw# = 16: rh# = 16
+    glColor3f(0.2, 0.2, 0.2)
+    if kW = 1 then
+        glColor3f(0, 1, 0)
+    endif
+    rx# = 38: ry# = 420: gosub Rect2D
+    glColor3f(0.2, 0.2, 0.2)
+    if kA = 1 then
+        glColor3f(0, 1, 0)
+    endif
+    rx# = 20: ry# = 440: gosub Rect2D
+    glColor3f(0.2, 0.2, 0.2)
+    if kS = 1 then
+        glColor3f(0, 1, 0)
+    endif
+    rx# = 38: ry# = 440: gosub Rect2D
+    glColor3f(0.2, 0.2, 0.2)
+    if kD = 1 then
+        glColor3f(0, 1, 0)
+    endif
+    rx# = 56: ry# = 440: gosub Rect2D
+    glColor3f(0.2, 0.2, 0.2)
+    if kE = 1 then
+        glColor3f(1, 1, 0)
+    endif
+    rx# = 80: ry# = 440: gosub Rect2D
+    glColor3f(0.2, 0.2, 0.2)
+    if kSp = 1 then
+        glColor3f(1, 0.5, 0)
+    endif
+    rx# = 98: ry# = 440: rw# = 40: gosub Rect2D
+
+    ' --- kotak dialog ---
+    if talking <> 0 then
+        glColor3f(1, 1, 1)
+        rx# = 18: ry# = 368: rw# = 604: rh# = 94: gosub Rect2D
+        glColor3f(0.1, 0.1, 0.4)
+        rx# = 22: ry# = 372: rw# = 596: rh# = 86: gosub Rect2D
+    endif
+    glEnable(GL_DEPTH_TEST)
+    return
+
+Rect2D:
+    glBegin(GL_QUADS)
+        glVertex2f(rx#, ry#)
+        glVertex2f(rx# + rw#, ry#)
+        glVertex2f(rx# + rw#, ry# + rh#)
+        glVertex2f(rx#, ry# + rh#)
+    glEnd()
+    return
+
+' ---------------- TEKS ----------------
+RenderText:
+    glColor3f(1, 1, 1)
+    Locate 0, 0
+    Print "WASD:gerak E:bicara SPASI:pukul R:ulang"
+    Locate 0, 1
+    Print "Nyawa NPC:"
+    if msgT > 0 then
+        Locate 2, 6
+        Print msg$
+    endif
+    if talking <> 0 then
+        Locate 3, 20
+        Print "NPC:"
+        Locate 3, 21
+        Print dlgA$(dlgIdx)
+        Locate 3, 22
+        Print dlgB$(dlgIdx)
+        Locate 3, 24
+        Print "[E] lanjut"
+    else
+        dx# = px# - nx#: dz# = pz# - nz#
+        d# = sqrt(dx# * dx# + dz# * dz#)
+        if (d# < 3.5) and (nhp > 0) then
+            Locate 8, 23
+            Print "Tekan E untuk bicara dengan NPC"
+        endif
+    endif
+    return
